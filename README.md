@@ -39,6 +39,6 @@ The page is a playground for Microsoft-Decision-1. The State window takes plain 
 
 The Response window shows one row per question with its probabilities and the request time. Choice and score answers also show the model's confidence, and `noul` answers have none. A choice answer gets a stamp at 85% confidence or more, such as STOP for a `block` choice. A `noul` answer gets TRUE at 85% or more and FALSE at 15% or less. Score answers are never stamped. Switch to JSON to see the exact request and the raw response. Eight examples sit in the Examples window, and **Close examples** hides it.
 
-**Share** writes a `#share/` link into the address bar and copies it when the browser allows. The payload is the same one TypeSafe's playground uses, so links work in both directions once you change the address in front of `#share/`. To open a TypeSafe link here, replace its address with this page's address. To open a link from here on TypeSafe's playground, replace the address with `https://console.typesafe.ai/playground`.
+**Share** writes a `#share/` link into the address bar and copies it when the browser allows. The link uses the same payload format as TypeSafe's playground links. To open a TypeSafe link here, replace the address in front of `#share/` with this page's address. Links made here have not been tested on TypeSafe's playground at `https://console.typesafe.ai/playground`.
 
 The page is styled after TypeSafe's site and the Nod explainer in NetworkChuck's video. It includes lz-string 1.5.0 (MIT) for the share links.
