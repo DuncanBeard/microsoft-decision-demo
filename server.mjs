@@ -2,12 +2,18 @@
 // Usage: node server.mjs  ->  open http://localhost:8787
 import http from "node:http";
 import fs from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
-const TOKEN_FILE = path.join(DIR, ".github-token");
+const TOKEN_FILE = process.env.TOKEN_FILE ?? path.join(
+  process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || homedir(), ".config"),
+  "microsoft-decision-demo",
+  "github-token",
+);
 const PORT = Number(process.env.PORT ?? 8787);
+const HOST = process.env.HOST ?? "127.0.0.1";
 const CLIENT_ID = "Iv1.b507a08c87ecfe98"; // GitHub Copilot editor client ID (same as pi)
 const HEADERS = {
   "User-Agent": "GitHubCopilotChat/0.35.0",
@@ -45,7 +51,8 @@ async function pollLogin(login) {
     const body = await res.json();
     if (body.access_token) {
       githubToken = body.access_token;
-      await fs.writeFile(TOKEN_FILE, githubToken);
+      await fs.mkdir(path.dirname(TOKEN_FILE), { recursive: true });
+      await fs.writeFile(TOKEN_FILE, githubToken, { mode: 0o600 });
       pendingLogin = null;
       return;
     }
@@ -81,6 +88,10 @@ async function classify(payload) {
 const readBody = async (req) => { let s = ""; for await (const c of req) s += c; return s; };
 const json = (res, status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
 
+// As PID 1, Node needs an explicit signal handler for Docker to stop it.
+process.once("SIGTERM", () => process.exit(0));
+process.once("SIGINT", () => process.exit(0));
+
 http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
@@ -101,4 +112,4 @@ http.createServer(async (req, res) => {
   } catch (err) {
     json(res, err.status ?? 500, { error: String(err.message ?? err) });
   }
-}).listen(PORT, () => console.log(`Jev demo on http://localhost:${PORT}`));
+}).listen(PORT, HOST, () => console.log(`Jev demo on http://localhost:${PORT}`));
