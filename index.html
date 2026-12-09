@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Jev demo · Microsoft-Decision-1 via Copilot</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+  body { max-width: 960px; margin: 2rem auto; padding: 0 1rem; background: #0d1117; color: #e6edf3; }
+  h1 { margin-bottom: .2rem; } .sub { color: #8b949e; margin-top: 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 260px; background: #161b22; color: inherit; border: 1px solid #30363d; border-radius: 6px; padding: .6rem; font: 13px ui-monospace, monospace; }
+  button, select { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: .5rem 1rem; font-weight: 600; cursor: pointer; }
+  select { background: #21262d; border: 1px solid #30363d; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .bar { display: flex; gap: .5rem; align-items: center; margin: 1rem 0; }
+  #login { background: #161b22; border: 1px solid #d29922; border-radius: 6px; padding: 1rem; display: none; }
+  #login code { font-size: 1.4rem; letter-spacing: .15em; }
+  .answer { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: .8rem; margin-bottom: .8rem; }
+  .answer h3 { margin: 0 0 .5rem; font-size: 1rem; }
+  .row { display: grid; grid-template-columns: 110px 1fr 56px; gap: .5rem; align-items: center; font-size: 13px; margin: 3px 0; }
+  .track { background: #21262d; border-radius: 4px; height: 14px; overflow: hidden; }
+  .fill { background: #2f81f7; height: 100%; } .win .fill { background: #3fb950; }
+  .err { color: #f85149; white-space: pre-wrap; } .muted { color: #8b949e; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Jev demo</h1>
+<p class="sub">This page sends typed questions about JSON state to <b>Microsoft-Decision-1</b> through the GitHub Copilot System One endpoint (<code>/v1/systemone</code>).</p>
+
+<div id="login">
+  <div>Sign in to GitHub Copilot: open <a id="loginUrl" target="_blank"></a> and enter</div>
+  <code id="loginCode"></code>
+  <div class="muted">This page updates after you approve the login.</div>
+</div>
+
+<div class="bar">
+  <select id="preset"></select>
+  <button id="run">Classify</button>
+  <span id="status" class="muted"></span>
+</div>
+
+<div class="grid">
+  <div><div class="muted">state</div><textarea id="state"></textarea></div>
+  <div><div class="muted">questions</div><textarea id="questions"></textarea></div>
+</div>
+
+<h2>Answers</h2>
+<div id="out" class="muted">No results yet.</div>
+
+<script>
+const presets = {
+  "Support ticket triage": {
+    state: { message: "I've been charged twice for my subscription this month and nobody has answered my emails for a week. Fix this today or I'm cancelling." },
+    questions: {
+      sentiment: { type: "choice", instructions: "How does the customer feel?", criteria: { positive: "Satisfied or happy", negative: "Unhappy or frustrated", neutral: "Neither" } },
+      category: { type: "choice", instructions: "What is the ticket about?", criteria: { billing: "Payments, charges, refunds", technical: "Bugs or outages", account: "Login or profile", other: "Anything else" } },
+      churn_risk: { type: "bool", instructions: "Is the customer threatening to leave?", criteria: { true: "Threatens to cancel or leave", false: "No such threat" } },
+      urgency: { type: "score", instructions: "How urgently does this need a reply?", criteria: ["no reply needed", "reply this week", "reply today"] },
+    },
+  },
+  "Coding task complexity (jev-router)": {
+    state: { prompt: "Refactor the auth module so tokens refresh across all three services without races, and add tests." },
+    questions: {
+      complexity: { type: "choice", instructions: "How demanding is the software engineering work requested in `prompt`?", criteria: { standard: "Ordinary features, fixes, reviews, or questions", complex: "Subtle design, cross-cutting changes, or hard debugging" } },
+    },
+  },
+  "PR approval": {
+    state: { comment: "Looks good overall, ship it once CI is green." },
+    questions: {
+      approved: { type: "bool", instructions: "Does the reviewer approve of the change?", criteria: { true: "Approval", false: "No approval" } },
+    },
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+for (const name of Object.keys(presets)) $("preset").add(new Option(name, name));
+const load = () => {
+  const p = presets[$("preset").value];
+  $("state").value = JSON.stringify(p.state, null, 2);
+  $("questions").value = JSON.stringify(p.questions, null, 2);
+};
+$("preset").onchange = load; load();
+
+async function ensureLogin() {
+  const s = await (await fetch("/api/status")).json();
+  if (s.loggedIn) { $("login").style.display = "none"; return true; }
+  const l = s.pending ?? (await (await fetch("/api/login", { method: "POST" })).json());
+  $("loginUrl").href = $("loginUrl").textContent = l.verification_uri;
+  $("loginCode").textContent = l.user_code;
+  $("login").style.display = "block";
+  setTimeout(ensureLogin, 3000);
+  return false;
+}
+
+const pct = (p) => `${(p * 100).toFixed(1)}%`;
+const bar = (label, p, win) =>
+  `<div class="row ${win ? "win" : ""}"><span>${label}</span><div class="track"><div class="fill" style="width:${pct(p)}"></div></div><span>${pct(p)}</span></div>`;
+
+function render(questions, answers, usage) {
+  $("out").className = "";
+  $("out").innerHTML = Object.entries(questions).map(([id, q]) => {
+    const a = answers?.[id];
+    if (!a) return `<div class="answer"><h3>${id}</h3><span class="err">no answer</span></div>`;
+    let body = "";
+    if (a.type === "choice") {
+      body = Object.entries(a.probabilities).sort((x, y) => y[1] - x[1]).map(([k, p]) => bar(k, p, k === a.choice)).join("")
+        + `<div class="muted">choice: <b>${a.choice}</b> · confidence ${pct(a.confidence)}</div>`;
+    } else if (a.type === "noul") {
+      body = bar("true", a.noul, a.noul >= .5) + bar("false", 1 - a.noul, a.noul < .5);
+    } else if (a.type === "score") {
+      // score is the expected level index, 0 .. criteria.length - 1
+      const max = Math.max(q.criteria.length - 1, 1);
+      const level = q.criteria[Math.round(a.score)] ?? "";
+      body = bar("score", a.score / max, true)
+        + `<div class="muted">score <b>${a.score.toFixed(2)}</b> of ${max} (≈ ${level}) · confidence ${pct(a.confidence)}</div>`;
+    } else body = `<pre>${JSON.stringify(a, null, 2)}</pre>`;
+    return `<div class="answer"><h3>${id} <span class="muted">(${q.type})</span></h3>${body}</div>`;
+  }).join("") + (usage ? `<div class="muted">usage: ${JSON.stringify(usage)}</div>` : "");
+}
+
+$("run").onclick = async () => {
+  let state, questions;
+  try { state = JSON.parse($("state").value); questions = JSON.parse($("questions").value); }
+  catch (e) { $("out").innerHTML = `<span class="err">Invalid JSON: ${e.message}</span>`; return; }
+  if (!(await ensureLogin())) return;
+  // System One calls bool questions "noul" on the wire.
+  const wireQuestions = Object.fromEntries(Object.entries(questions).map(([k, q]) => [k, q.type === "bool" ? { ...q, type: "noul" } : q]));
+  $("run").disabled = true; $("status").textContent = "classifying…";
+  const t0 = performance.now();
+  try {
+    const res = await fetch("/api/classify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, questions: wireQuestions }) });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${res.status}: ${text}`);
+    const body = JSON.parse(text);
+    render(questions, body.answers, body.usage);
+    $("status").textContent = `${Math.round(performance.now() - t0)} ms`;
+  } catch (e) {
+    $("out").innerHTML = `<span class="err">${e.message}</span>`; $("status").textContent = "";
+  } finally { $("run").disabled = false; }
+};
+
+ensureLogin();
+</script>
+</body>
+</html>
